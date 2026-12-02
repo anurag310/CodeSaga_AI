@@ -1,0 +1,38 @@
+# Node / Next.js
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# .NET build output
+**/bin/
+**/obj/
+*.user
+*.suo
+
+# Local application data, uploaded code, and logs
+backend/CodeSage.Api/data/
+*.log
+
+# Local environment files and secrets
+.env
+.env.*
+!.env.example
+/backend/CodeSage.Api/.env
+/backend/CodeSage.Api/.env.local
+**/secrets.json
+
+# Local build verification output
+build-verification*/
+backend-build-verification*/
+/reports/
+
+# OS/editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
