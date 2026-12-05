@@ -1,4 +1,103 @@
 /* Keep long dialogs reachable on short laptop, tablet, and mobile viewports. */
+.auth-shell {
+  min-height: 100vh;
+  min-height: 100svh;
+  justify-content: safe center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 76px 20px 24px;
+}
+
+.auth-card {
+  width: min(100%, 396px);
+  padding: 30px;
+  flex: none;
+}
+
+.auth-card .section-eyebrow { font-size: 11px; }
+.auth-card h1 { font-size: 23px; }
+.auth-card > p { font-size: 12px; }
+.auth-card label { font-size: 11px; }
+.auth-card label > input { height: 39px; padding-inline: 11px; font-size: 12px; }
+.auth-forgot { font-size: 11px; }
+.auth-submit { height: 40px; font-size: 12px; }
+.auth-or { font-size: 10px; }
+.auth-social button { height: 37px; font-size: 11px; }
+.auth-switch { font-size: 11px; }
+
+.auth-legal {
+  position: static;
+  margin: 16px auto 0;
+  max-width: 430px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.auth-toast {
+  position: fixed;
+  z-index: 30;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
+  width: min(390px, calc(100vw - 36px));
+  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - max(36px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 14px;
+  border: 1px solid #713b43;
+  border-radius: 9px;
+  background: #211619f5;
+  box-shadow: 0 14px 42px #0008;
+  color: #ffd2d2;
+  font-size: 14px;
+  line-height: 1.5;
+  animation: auth-toast-in .18s ease-out;
+}
+
+/* Keep workspace notifications readable and inside short browser viewports. */
+.toast {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - max(32px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+  overflow-x: hidden;
+  overflow-y: auto;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.toast > button { flex: none; }
+
+.auth-toast-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #a04e57;
+  border-radius: 50%;
+  color: #ffaaaa;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-toast > span:nth-child(2) { flex: 1; }
+.auth-toast button {
+  border: 0;
+  background: transparent;
+  color: #e8babb;
+  font-size: 21px;
+  line-height: 1;
+}
+
+@keyframes auth-toast-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .overlay {
   display: flex;
   align-items: center;
@@ -18,6 +117,50 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   margin-block: auto;
+}
+
+.diff-drop {
+  width: 100%;
+  height: auto;
+  min-height: 126px;
+  padding: 20px 16px;
+  gap: 8px;
+  cursor: pointer;
+  text-align: center;
+  line-height: 1.5;
+  transition: background .16s, border-color .16s;
+}
+
+.diff-drop:hover:not(:disabled) {
+  border-color: #9075d0;
+  background: #8d70e815;
+}
+
+.diff-drop:focus-visible {
+  outline: 2px solid #9678ff;
+  outline-offset: 3px;
+}
+
+.diff-drop:disabled { cursor: wait; opacity: .7; }
+.diff-drop b { max-width: 100%; overflow-wrap: anywhere; font-size: 12px; line-height: 1.45; }
+.diff-drop span { color: #9694a2; font-size: 11px; line-height: 1.45; }
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.dialog-submit {
+  min-height: 40px;
+  height: auto;
+  margin-bottom: 4px;
 }
 
 .repo-confirm-overlay {
