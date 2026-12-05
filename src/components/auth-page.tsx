@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, Github, Sparkles } from 'lucide-react';
@@ -13,6 +14,9 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState('');
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => setMounted(true), []);
 
   useEffect(() => {
     const errorCode = new URLSearchParams(window.location.search).get('oauth_error');
@@ -31,14 +35,46 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
     window.history.replaceState({}, '', window.location.pathname);
   }, []);
 
+  useEffect(() => {
+    if (!error) return;
+    const timeout = window.setTimeout(() => setError(''), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [error]);
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setError('');
     setInfo('');
-    setBusy(true);
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const name = String(fields.get('name') ?? '').trim();
     const email = String(fields.get('email') ?? '').trim();
+    const password = String(fields.get('password') ?? '');
+    const emailInput = form.elements.namedItem('email') as HTMLInputElement | null;
+
+    if (mode === 'signup' && !name) {
+      setError('Enter your name to create an account.');
+      form.querySelector<HTMLInputElement>('[name="name"]')?.focus();
+      return;
+    }
+    if (!email || emailInput?.validity.typeMismatch) {
+      setError('Enter a valid work email address.');
+      emailInput?.focus();
+      return;
+    }
+    if (mode !== 'forgot' && !password) {
+      setError('Enter your password to continue.');
+      form.querySelector<HTMLInputElement>('[name="password"]')?.focus();
+      return;
+    }
+    if (mode === 'signup' && password.length < 8) {
+      setError('Choose a password with at least 8 characters.');
+      form.querySelector<HTMLInputElement>('[name="password"]')?.focus();
+      return;
+    }
+
+    setBusy(true);
 
     try {
       if (mode === 'forgot') {
@@ -48,10 +84,10 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         });
         setInfo(result.message);
       } else if (mode === 'signup') {
-        await signUp(String(fields.get('name') ?? '').trim(), email, String(fields.get('password') ?? ''));
+        await signUp(name, email, password);
         router.replace('/dashboard');
       } else {
-        await signIn(email, String(fields.get('password') ?? ''));
+        await signIn(email, password);
         router.replace('/dashboard');
       }
     } catch (exception) {
@@ -77,6 +113,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   }
 
   return (
+    <>
     <main className="auth-shell">
       <Link href="/landing" className="landing-brand auth-brand" aria-label="CodeSage AI home">
         <span><Sparkles size={16} /></span>code<span>sage</span><i>AI</i>
@@ -89,12 +126,11 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         <h1>{mode === 'login' ? 'Good to see you.' : mode === 'signup' ? 'Make yourself at home.' : 'Forgot your password?'}</h1>
         <p>{mode === 'login' ? 'Sign in and pick up where your team left off.' : mode === 'signup' ? 'Start understanding your codebase today.' : 'We’ll send you a link to reset your password.'}</p>
 
-        <form onSubmit={submit}>
+        <form noValidate onSubmit={submit}>
           {mode === 'signup' && <label>Full name<input name="name" autoComplete="name" maxLength={100} required placeholder="Alex Smith" /></label>}
           <label>Work email<input name="email" type="email" autoComplete="email" maxLength={254} required placeholder="you@company.com" /></label>
-          {mode !== 'forgot' && <label>Password<input name="password" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required placeholder="At least 8 characters" minLength={8} /></label>}
+          {mode !== 'forgot' && <label>Password<input name="password" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'} /></label>}
           {mode === 'login' && <div className="auth-forgot"><span>Welcome back</span><Link href="/forgot-password">Forgot password?</Link></div>}
-          {error && <div className="auth-error" role="alert">{error}</div>}
           {info && <div className="auth-info" role="status">{info}</div>}
           <button className="auth-submit" disabled={busy} type="submit">
             {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : mode === 'signup' ? 'Create your free account' : 'Send reset link'}
@@ -118,5 +154,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
       <div className="auth-legal">By continuing, you agree to our <a href="#terms">Terms of Service</a> and <a href="#privacy">Privacy Policy</a>.</div>
       <div className="auth-decoration">✳</div>
     </main>
+    {mounted && error && createPortal(<div className="auth-toast" role="alert"><span className="auth-toast-icon">!</span><span>{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error">×</button></div>, document.body)}
+    </>
   );
 }
