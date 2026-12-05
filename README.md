@@ -19,9 +19,18 @@ $env:ASPNETCORE_ENVIRONMENT='Development'
 dotnet run --project backend/CodeSage.Api --urls http://localhost:5200
 ```
 
-The API seeds a development workspace on first launch. Use **Continue with demo workspace** on the sign-in screen. The demo-token endpoint is disabled outside Development. Local repository uploads are stored in `backend/CodeSage.Api/data/`; PostgreSQL is the default application database.
+The API seeds a development workspace on first launch. Use **Continue with demo workspace** on the sign-in screen. The demo-token endpoint is disabled outside Development. Local repository uploads and persistent ASP.NET Data Protection keys are stored in `backend/CodeSage.Api/data/`; PostgreSQL is the application database.
 
 Set `NEXT_PUBLIC_API_URL` if the API is hosted elsewhere (default `http://localhost:5200/api`). The backend reads local values from the ignored `backend/CodeSage.Api/.env`; copy `stripe-env.example` to `.env` in that folder and set `ConnectionStrings__Postgres` to your PostgreSQL host, database, user, and password. In Development, EF migrations apply on API startup. In production, run `dotnet ef database update` as a deployment step before starting the API. Schema changes are tracked under `backend/CodeSage.Api/Migrations`; create later migrations with `dotnet ef migrations add <Name>` from `backend/CodeSage.Api`. Choose `AI__Provider=OpenAI` with `AI__OpenAIKey`, or `AI__Provider=Anthropic` with `AI__AnthropicKey`; without a provider key, AI requests use a local retrieval-based fallback. Set a strong `Jwt__SigningKey` before deployment and serve behind HTTPS.
+
+### Google and GitHub sign-in
+
+Social authentication is optional and uses OAuth apps owned by your team. Put their credentials only in the ignored API `.env` file (`Google__ClientId`, `Google__ClientSecret`, `GitHub__ClientId`, and `GitHub__ClientSecret`); set `Frontend__Origin` to the frontend origin. Configure these exact callback URLs in the provider consoles:
+
+- Google authorized redirect URI: `http://localhost:5200/signin-google`
+- GitHub OAuth callback URL: `http://localhost:5200/signin-github`
+
+For production, use the public HTTPS API URLs as callbacks and set `Frontend__Origin` to the production frontend origin. GitHub OAuth requests `read:user`, `user:email`, and `repo` scopes so users can list private repositories and clone selected repositories for analysis. The GitHub access token is encrypted with ASP.NET Data Protection before being stored in PostgreSQL; keep the ignored `data/protection-keys` directory persistent and shared across API instances. A connected account can be added from the repository setup dialog, which then loads a searchable repository list. The short-lived GitHub linking ticket is stored as a hash and atomically consumed from PostgreSQL.
 
 Copy `.env.example` to `.env.local` to change the frontend API URL. In Development, the API generates an ephemeral JWT signing key when none is configured; existing local tokens are invalidated when the API restarts. Outside Development, configure a unique `Jwt__SigningKey` of at least 32 characters through the environment or a secret manager. Never store production signing keys or database passwords in `appsettings.json`.
 
@@ -61,7 +70,7 @@ The smoke script requires the API to be running in Development because it uses t
 
 - `/` — public product landing page
 - `/dashboard` — product workspace
-- `/login`, `/signup`, `/forgot-password` — authentication
+- `/login`, `/signup`, `/forgot-password`, `/auth/callback` — authentication
 
 ## Architecture
 
@@ -76,4 +85,4 @@ backend/CodeSage.Api/    ASP.NET Core API, application, domain, infrastructure
 
 ## Integration status
 
-Repository HTTPS clone and ZIP upload, analysis, chat, API/schema exploration, generated artifacts, pull-request diff review, team invitations, plan listing, and profile settings call the API. Stripe Checkout and portal flows are implemented; payment processing is disabled until API-host Stripe keys, webhook secret, and recurring price IDs are configured. GitHub/GitLab OAuth and password-reset email delivery still require provider credentials and callback setup. PostgreSQL is the only application database provider.
+Repository HTTPS clone and ZIP upload, analysis, chat, API/schema exploration, generated artifacts, pull-request diff review, team invitations, plan listing, and profile settings call the API. Stripe Checkout and portal flows are implemented; payment processing is disabled until API-host Stripe keys, webhook secret, and recurring price IDs are configured. Google/GitHub OAuth and authenticated GitHub repository browsing are implemented; provider credentials and callback setup are required to enable them. GitLab account linking and password-reset email delivery are not implemented. PostgreSQL is the only application database provider.

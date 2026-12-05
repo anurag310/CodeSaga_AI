@@ -33,6 +33,12 @@ export function GlobalSearchDialog({ open, onClose, onNavigate }: { open: boolea
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKeyDown); return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+  useEffect(() => {
+    if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [open]);
   if (!open) return null;
   const quickPages = ['Overview', 'Repositories', 'AI Chat', 'Architecture', 'API Explorer', 'Database', 'Tests', 'Refactoring', 'Documentation', 'PR Review', 'Team', 'Billing', 'Settings'];
   const filteredPages = quickPages.filter(page => !query.trim() || page.toLowerCase().includes(query.toLowerCase()));

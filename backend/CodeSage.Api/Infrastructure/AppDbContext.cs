@@ -14,6 +14,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Activity> Activities => Set<Activity>();
     public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
     public DbSet<BillingSubscription> BillingSubscriptions => Set<BillingSubscription>();
+    public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
+    public DbSet<ExternalAuthTicket> ExternalAuthTickets => Set<ExternalAuthTicket>();
+    public DbSet<GitHubConnection> GitHubConnections => Set<GitHubConnection>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -22,6 +25,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<AppUser>().HasMany(x => x.BillingSubscriptions).WithOne(x => x.Owner).HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<AppUser>().HasMany(x => x.Activities).WithOne(x => x.Owner).HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
         model.Entity<AppUser>().HasMany(x => x.TeamInvites).WithOne(x => x.Owner).HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        model.Entity<AppUser>().HasMany(x => x.ExternalLogins).WithOne(x => x.Owner).HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        model.Entity<ExternalLogin>().HasIndex(x => new { x.Provider, x.ProviderUserId }).IsUnique();
+        model.Entity<ExternalLogin>().HasIndex(x => new { x.OwnerId, x.Provider }).IsUnique();
+        model.Entity<ExternalAuthTicket>().HasIndex(x => x.TicketHash).IsUnique();
+        model.Entity<ExternalAuthTicket>().HasIndex(x => x.ExpiresAt);
+        model.Entity<ExternalAuthTicket>().HasOne<AppUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        model.Entity<GitHubConnection>().HasIndex(x => x.OwnerId).IsUnique();
+        model.Entity<GitHubConnection>().HasOne<AppUser>().WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
         model.Entity<BillingSubscription>().HasIndex(x => x.StripeSubscriptionId).IsUnique();
         model.Entity<BillingSubscription>().HasIndex(x => new { x.OwnerId, x.Status });
         model.Entity<Repository>().HasIndex(x => new { x.OwnerId, x.Name });
