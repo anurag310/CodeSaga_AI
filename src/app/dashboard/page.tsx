@@ -80,6 +80,19 @@ export default function Home() {
   useEffect(() => { setSidebarCollapsed(window.localStorage.getItem('codesage.sidebar.collapsed') === 'true'); }, []);
   useEffect(() => { if (new URLSearchParams(window.location.search).has('billing')) setPage('Billing'); }, []);
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('github') === 'connected';
+    const error = params.get('github_error');
+    if (!connected && !error) return;
+    setDialog('add-repo');
+    params.delete('github');
+    params.delete('github_error');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    const errors: Record<string,string> = { github_failed: 'GitHub connection did not finish. Try again.', github_link_failed: 'GitHub could not be connected to this account.', github_link_expired: 'GitHub connection expired. Please reconnect.', github_account_already_linked: 'That GitHub account is linked to a different CodeSage account.', external_account_already_linked: 'That GitHub account is linked to a different CodeSage account.', verified_email_required: 'GitHub must return a verified email address.' };
+    setToast(connected ? 'GitHub connected. Choose a repository to add.' : errors[error ?? ''] ?? 'GitHub connection could not be completed.');
+  }, []);
+  useEffect(() => {
     let active = true;
     async function loadWorkspace() {
       if (!getAccessToken()) {

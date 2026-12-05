@@ -16,6 +16,14 @@ export class ApiError extends Error {
 export function getAccessToken() { return typeof window === 'undefined' ? null : window.localStorage.getItem(TOKEN_KEY); }
 export function saveSession(session: AuthSession) { window.localStorage.setItem(TOKEN_KEY, session.accessToken); window.localStorage.setItem('codesage.user', JSON.stringify(session.user)); }
 export function clearSession() { window.localStorage.removeItem(TOKEN_KEY); window.localStorage.removeItem('codesage.user'); }
+export function beginExternalSignIn(provider: 'google' | 'github') {
+  const origin = window.location.origin;
+  window.location.assign(`${API_ROOT}/auth/external/${provider}/start?returnUrl=${encodeURIComponent('/dashboard')}&frontend=${encodeURIComponent(origin)}`);
+}
+export async function beginGitHubConnect(returnUrl: string) {
+  const result = await api<{url:string}>('/integrations/github/connect-ticket', { method: 'POST', body: JSON.stringify({ returnUrl }) });
+  window.location.assign(new URL(result.url, API_ROOT).toString());
+}
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);

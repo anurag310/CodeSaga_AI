@@ -4,10 +4,11 @@ using System.Text.RegularExpressions;
 using CodeSage.Api.Domain;
 using CodeSage.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace CodeSage.Api.Application;
 
-public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILogger<CodebaseAnalyzer> logger)
+public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILogger<CodebaseAnalyzer> logger, IDataProtectionProvider protection)
 {
     private static readonly string[] Excluded = ["node_modules", ".git", "bin", "obj", ".next", "dist", "build", "vendor", "packages", "coverage"];
     private static readonly string[] TextExtensions = [".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java", ".go", ".rb", ".php", ".sql", ".json", ".yml", ".yaml", ".md", ".xml", ".html", ".css", ".vue", ".svelte"];
@@ -146,6 +147,25 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
                          key.StartsWith("GIT_CONFIG_KEY_", StringComparison.OrdinalIgnoreCase) ||
                          key.StartsWith("GIT_CONFIG_VALUE_", StringComparison.OrdinalIgnoreCase)).ToArray())
                 start.Environment.Remove(variable);
+            if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                var connection = await db.GitHubConnections.AsNoTracking().SingleOrDefaultAsync(x => x.OwnerId == repo.OwnerId, ct);
+                if (connection is not null && connection.ProtectedAccessToken.Length > 0)
+                {
+                    try
+                    {
+                        var token = protection.CreateProtector("CodeSage.GitHubAccessToken.v1").Unprotect(connection.ProtectedAccessToken);
+                        var authHeader = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"x-access-token:{token}"));
+                        start.Environment["GIT_CONFIG_COUNT"] = "1";
+                        start.Environment["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader";
+                        start.Environment["GIT_CONFIG_VALUE_0"] = $"AUTHORIZATION: basic {authHeader}";
+                    }
+                    catch (System.Security.Cryptography.CryptographicException)
+                    {
+                        throw new InvalidOperationException("The GitHub connection needs to be refreshed before this repository can be cloned.");
+                    }
+                }
+            }
             start.ArgumentList.Add("-c"); start.ArgumentList.Add("http.followRedirects=false"); start.ArgumentList.Add("clone"); start.ArgumentList.Add("--depth=1"); start.ArgumentList.Add("--"); start.ArgumentList.Add(uri.ToString()); start.ArgumentList.Add(destination);
             using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Git is not installed on the API host.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));

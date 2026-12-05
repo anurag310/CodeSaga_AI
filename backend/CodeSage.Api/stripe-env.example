@@ -3,6 +3,12 @@
 ConnectionStrings__Postgres=Host=localhost;Port=5434;Database=codesage;Username=codesage;Password=YOUR_POSTGRES_PASSWORD;Include Error Detail=false;Timeout=15;Command Timeout=60;Maximum Pool Size=100
 # Use a unique random value (at least 32 characters) and keep it secret.
 Jwt__SigningKey=REPLACE_WITH_A_LONG_RANDOM_SECRET
+Frontend__Origin=http://localhost:3000
+# Optional social login. OAuth callback URLs are listed in README.md.
+Google__ClientId=replace_me.apps.googleusercontent.com
+Google__ClientSecret=replace_me
+GitHub__ClientId=replace_me
+GitHub__ClientSecret=replace_me
 Stripe__SecretKey=sk_test_replace_me
 Stripe__WebhookSecret=whsec_replace_me
 Stripe__PriceIds__Pro=price_replace_me

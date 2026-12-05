@@ -18,6 +18,42 @@ public sealed class AppUser
     public ICollection<BillingSubscription> BillingSubscriptions { get; set; } = new List<BillingSubscription>();
     public ICollection<Activity> Activities { get; set; } = new List<Activity>();
     public ICollection<TeamInvite> TeamInvites { get; set; } = new List<TeamInvite>();
+    public ICollection<ExternalLogin> ExternalLogins { get; set; } = new List<ExternalLogin>();
+}
+
+public sealed class ExternalLogin
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerId { get; set; }
+    public AppUser? Owner { get; set; }
+    public string Provider { get; set; } = "";
+    public string ProviderUserId { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string? ProtectedAccessToken { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class ExternalAuthTicket
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerId { get; set; }
+    public string TicketHash { get; set; } = "";
+    public string ReturnUrl { get; set; } = "/dashboard?github=connected";
+    public DateTime ExpiresAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class GitHubConnection
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerId { get; set; }
+    public string GitHubUserId { get; set; } = "";
+    public string Login { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string ProtectedAccessToken { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public sealed class BillingSubscription

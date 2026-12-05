@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, Github, Sparkles } from 'lucide-react';
-import { ApiError, api, signIn, signUp, signInDemo } from '../lib/api';
+import { ApiError, api, beginExternalSignIn, signIn, signUp, signInDemo } from '../lib/api';
 
 type AuthMode = 'login' | 'signup' | 'forgot';
 
@@ -13,6 +13,23 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState('');
+
+  useEffect(() => {
+    const errorCode = new URLSearchParams(window.location.search).get('oauth_error');
+    if (!errorCode) return;
+    const messages: Record<string, string> = {
+      google_not_configured: 'Google sign-in is not configured yet. Add Google OAuth credentials to the backend .env file.',
+      github_not_configured: 'GitHub sign-in is not configured yet. Add GitHub OAuth credentials to the backend .env file.',
+      verified_email_required: 'Your provider must return a verified email address to create or link an account.',
+      github_account_already_linked: 'That GitHub account is already connected to another CodeSage user.',
+      external_account_already_linked: 'That provider account is already connected to another CodeSage user.',
+      google_failed: 'Google sign-in did not complete. Please try again.',
+      github_failed: 'GitHub sign-in did not complete. Please try again.',
+      oauth_failed: 'Sign-in did not complete. Please try again.',
+    };
+    setError(messages[errorCode] ?? 'Sign-in could not be completed. Please try again.');
+    window.history.replaceState({}, '', window.location.pathname);
+  }, []);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,8 +105,8 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         {mode !== 'forgot' && <>
           <div className="auth-or"><span /> OR CONTINUE WITH <span /></div>
           <div className="auth-social">
-            <button type="button" disabled={busy} onClick={() => setInfo('GitHub sign-in is unavailable until GitHub OAuth credentials are configured.') }><Github size={16} /> GitHub</button>
-            <button type="button" disabled={busy} onClick={() => setInfo('Google sign-in is unavailable until Google OAuth credentials are configured.')}><b className="google-mark">G</b> Google</button>
+            <button type="button" disabled={busy} onClick={() => beginExternalSignIn('github')}><Github size={16} /> GitHub</button>
+            <button type="button" disabled={busy} onClick={() => beginExternalSignIn('google')}><b className="google-mark">G</b> Google</button>
           </div>
         </>}
 
