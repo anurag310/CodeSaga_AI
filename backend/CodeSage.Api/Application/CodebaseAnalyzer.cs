@@ -57,11 +57,12 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
             repo.Framework = framework;
             repo.Health = Math.Clamp(96 - (int)Math.Round(Math.Log10(Math.Max(files.Count, 1)) * 11) - endpoints.Count / 4, 58, 97);
             repo.Status = "Analyzed";
+            repo.AnalysisError = null;
             repo.UpdatedAt = DateTime.UtcNow;
             repo.LastCommit = await GetCommitAsync(root) ?? repo.LastCommit;
             var summary = $"{repo.Name} contains {files.Count:N0} source and project files across {language} with {framework}. Sage indexed {endpoints.Count} HTTP endpoints and {tables.Count} database tables. The project structure and dependency surface are ready to explore.";
             repo.Summary = summary;
-            var architecture = JsonSerializer.Serialize(new { layers = new[] { new { name = "Application", modules = new[] { "Routes", "Services", "UI" } }, new { name = "Domain", modules = new[] { "Models", "Rules", "Contracts" } }, new { name = "Data", modules = new[] { "Repositories", "Migrations" } }, new { name = "Infrastructure", modules = new[] { "Storage", "Integrations", "Configuration" } } }, endpoints = endpoints.Count, tables = tables.Count, analyzedFiles = files.Count });
+            var architecture = JsonSerializer.Serialize(new { layers = BuildArchitectureLayers(root, files), endpoints = endpoints.Count, tables = tables.Count, analyzedFiles = files.Count });
             repo.ArchitectureJson = architecture;
             repo.FolderTreeJson = JsonSerializer.Serialize(folders);
             db.Activities.Add(new Activity { OwnerId = ownerId, RepositoryId = repo.Id, Kind = "analysis", Title = "AI analysis completed", Detail = $"{repo.Name} · {files.Count:N0} files · {language}" });
@@ -69,10 +70,19 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
             logger.LogInformation("Analyzed repository {RepositoryId}: {Files} files", repo.Id, files.Count);
             return new AnalyzeResult(repo.Id, repo.Status, summary, files.Count, bytes, language, framework, repo.FolderTreeJson, architecture);
         }
-        catch
+        catch (OperationCanceledException)
+        {
+            repo.Status = "Analysis cancelled";
+            repo.AnalysisError = "Analysis was cancelled before it completed.";
+            await db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
+        catch (Exception exception)
         {
             repo.Status = "Analysis failed";
-            await db.SaveChangesAsync(ct);
+            repo.AnalysisError = DescribeAnalysisFailure(exception);
+            await db.SaveChangesAsync(CancellationToken.None);
+            logger.LogWarning(exception, "Analysis failed for repository {RepositoryId}", repo.Id);
             throw;
         }
     }
@@ -166,16 +176,20 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
                     }
                 }
             }
-            start.ArgumentList.Add("-c"); start.ArgumentList.Add("http.followRedirects=false"); start.ArgumentList.Add("clone"); start.ArgumentList.Add("--depth=1"); start.ArgumentList.Add("--"); start.ArgumentList.Add(uri.ToString()); start.ArgumentList.Add(destination);
+            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            start.ArgumentList.Add("-c"); start.ArgumentList.Add("http.followRedirects=false"); start.ArgumentList.Add("clone"); start.ArgumentList.Add("--depth=1"); start.ArgumentList.Add("--single-branch"); start.ArgumentList.Add("--no-tags"); start.ArgumentList.Add("--filter=blob:none"); start.ArgumentList.Add("--"); start.ArgumentList.Add(uri.ToString()); start.ArgumentList.Add(destination);
             using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Git is not installed on the API host.");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var timeoutMinutes = int.TryParse(config["Repositories:CloneTimeoutMinutes"], out var configuredMinutes) ? Math.Clamp(configuredMinutes, 3, 30) : 10;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(timeoutMinutes));
             var stderr = process.StandardError.ReadToEndAsync();
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync(CancellationToken.None);
-                throw new InvalidOperationException("Repository cloning exceeded the two-minute time limit.");
+                if (ct.IsCancellationRequested) throw;
+                throw new InvalidOperationException($"Repository cloning exceeded the {timeoutMinutes}-minute time limit. Check network access or increase Repositories:CloneTimeoutMinutes.");
             }
             if (process.ExitCode != 0) throw new InvalidOperationException($"Git clone failed: {(await stderr).Trim()}");
             return destination;
@@ -250,6 +264,28 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
         return "Custom application";
     }
     private static object[] BuildFolderTree(string root, IReadOnlyCollection<string> files) => files.Select(x => Path.GetRelativePath(root, x).Replace('\\', '/')).Take(1000).Select(x => (object)new { path = x, type = "file" }).ToArray();
+
+    private static object[] BuildArchitectureLayers(string root, IReadOnlyCollection<string> files)
+    {
+        var relativePaths = files.Select(path => Path.GetRelativePath(root, path).Replace('\\', '/')).ToArray();
+        return relativePaths.Select(path => path.Contains('/') ? path.Split('/')[0] : "Project root")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .Select(name => (object)new { name, modules = relativePaths.Where(path => (path.Contains('/') ? path.Split('/')[0] : "Project root").Equals(name, StringComparison.OrdinalIgnoreCase)).Select(path => path.Contains('/') ? path[(path.IndexOf('/') + 1)..] : path).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray() })
+            .ToArray();
+    }
+
+    private static string DescribeAnalysisFailure(Exception exception)
+    {
+        var message = exception switch
+        {
+            UnauthorizedAccessException => "The API could not read repository files. Check folder permissions and try again.",
+            DirectoryNotFoundException => "The repository source folder was not found. Reconnect or upload the source again.",
+            System.Net.Sockets.SocketException => "The repository host could not be reached. Check the repository URL and network access.",
+            _ => exception.Message
+        };
+        return string.IsNullOrWhiteSpace(message) ? "Analysis failed without a detailed error. Check API logs for the repository analysis." : message.Length > 500 ? message[..500] : message;
+    }
     private static List<EndpointRecord> ExtractEndpoints(IEnumerable<(string Path, string Content)> files, Guid repoId)
     {
         var list = new List<EndpointRecord>();
@@ -267,11 +303,170 @@ public sealed class CodebaseAnalyzer(AppDbContext db, IConfiguration config, ILo
     }
     private static List<TableRecord> ExtractTables(IEnumerable<(string Path, string Content)> files, Guid repoId)
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (_, content) in files)
-        foreach (Match match in Regex.Matches(content, @"(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|\[Table\(\""?)(?:\[?\""?)(?<name>[A-Za-z_][\w]*)", RegexOptions.IgnoreCase))
-            names.Add(match.Groups["name"].Value);
-        return names.Take(150).Select(name => new TableRecord { RepositoryId = repoId, Name = name }).ToList();
+        var sources = files.ToArray();
+        var orm = DetectOrm(sources);
+        var tables = new Dictionary<string, TableSchema>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, content) in sources)
+        {
+            if (path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+                ParseSqlSchema(path, content, tables);
+            else if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                ParseEntityFrameworkSchema(path, content, tables);
+        }
+
+        return tables.Values.Take(150).Select(schema => new TableRecord
+        {
+            RepositoryId = repoId,
+            Name = schema.Name,
+            ColumnsJson = JsonSerializer.Serialize(schema.Columns),
+            RelationshipsJson = JsonSerializer.Serialize(new { orm, relationships = schema.Relationships })
+        }).ToList();
+    }
+
+    private static object DetectOrm(IReadOnlyCollection<(string Path, string Content)> sources)
+    {
+        var config = sources.FirstOrDefault(x => x.Path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).Content ?? "";
+        var joined = string.Join('\n', sources.Where(x => x.Path.EndsWith("package.json", StringComparison.OrdinalIgnoreCase) || x.Path.EndsWith("requirements.txt", StringComparison.OrdinalIgnoreCase) || x.Path.EndsWith("pyproject.toml", StringComparison.OrdinalIgnoreCase) || x.Path.EndsWith("pom.xml", StringComparison.OrdinalIgnoreCase) || x.Path.EndsWith("build.gradle", StringComparison.OrdinalIgnoreCase)).Select(x => x.Content));
+        var candidates = new[]
+        {
+            ("Prisma", "prisma", "schema.prisma"), ("TypeORM", "typeorm", "typeorm"), ("Sequelize", "sequelize", "sequelize"),
+            ("Drizzle ORM", "drizzle-orm", "drizzle.config"), ("SQLAlchemy", "sqlalchemy", "sqlalchemy"),
+            ("Entity Framework Core", "Microsoft.EntityFrameworkCore", "DbContext")
+        };
+        var match = candidates.FirstOrDefault(candidate => joined.Contains(candidate.Item2, StringComparison.OrdinalIgnoreCase) || sources.Any(x => x.Path.Contains(candidate.Item3, StringComparison.OrdinalIgnoreCase)) || config.Contains(candidate.Item2, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrEmpty(match.Item1) ? new { name = "Not detected", source = "No supported ORM configuration found" } : new { name = match.Item1, source = "Detected from project files" };
+    }
+
+    private static void ParseSqlSchema(string path, string content, IDictionary<string, TableSchema> tables)
+    {
+        foreach (Match tableMatch in Regex.Matches(content, @"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[\[\""`]?\w+[\]\""`]?\.)?[\[\""`]?([\w]+)[\]\""`]?\s*\((?<body>.*?)\);", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        {
+            var name = tableMatch.Groups[1].Value;
+            var schema = GetTable(tables, name, path);
+            var body = tableMatch.Groups["body"].Value;
+            var primaryKeys = Regex.Matches(body, @"PRIMARY\s+KEY\s*\((?<columns>[^)]*)\)", RegexOptions.IgnoreCase)
+                .SelectMany(match => Regex.Matches(match.Groups["columns"].Value, @"[\[\""`]?([\w]+)[\]\""`]?").Select(column => column.Groups[1].Value))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var definition in SplitSqlDefinitions(body))
+            {
+                var fk = Regex.Match(definition, @"FOREIGN\s+KEY\s*\([\[\""`]?([\w]+)[\]\""`]?\)\s*REFERENCES\s+[\[\""`]?([\w.]+)[\]\""`]?\s*\([\[\""`]?([\w]+)[\]\""`]?");
+                if (fk.Success)
+                {
+                    var column = fk.Groups[1].Value; var target = fk.Groups[2].Value.Split('.').Last(); var targetColumn = fk.Groups[3].Value;
+                    schema.Relationships.Add(new { column, referencesTable = target, referencesColumn = targetColumn, cardinality = "many-to-one", source = path });
+                    AddForeignKey(schema.Columns, column, target, targetColumn);
+                    continue;
+                }
+
+                if (Regex.IsMatch(definition, @"^(CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK|INDEX)\b", RegexOptions.IgnoreCase)) continue;
+                var columnMatch = Regex.Match(definition, @"^[\[\""`]?([\w]+)[\]\""`]?\s+([\w]+(?:\s*\([^)]*\))?(?:\s+UNSIGNED)?)", RegexOptions.IgnoreCase);
+                if (!columnMatch.Success) continue;
+                var columnName = columnMatch.Groups[1].Value;
+                var isPk = Regex.IsMatch(definition, @"\bPRIMARY\s+KEY\b", RegexOptions.IgnoreCase) || primaryKeys.Contains(columnName);
+                var nullable = !isPk && !Regex.IsMatch(definition, @"\bNOT\s+NULL\b", RegexOptions.IgnoreCase);
+                var defaultMatch = Regex.Match(definition, @"\bDEFAULT\s+([^\s,]+)", RegexOptions.IgnoreCase);
+                UpsertColumn(schema.Columns, new { name = columnName, type = columnMatch.Groups[2].Value, key = isPk ? "PK" : (string?)null, nullable, defaultValue = defaultMatch.Success ? defaultMatch.Groups[1].Value.Trim('\'', '"') : null, sourcePath = path });
+                var inlineFk = Regex.Match(definition, @"REFERENCES\s+[\[\""`]?([\w.]+)[\]\""`]?\s*\([\[\""`]?([\w]+)[\]\""`]?");
+                if (inlineFk.Success)
+                {
+                    var target = inlineFk.Groups[1].Value.Split('.').Last(); var targetColumn = inlineFk.Groups[2].Value;
+                    schema.Relationships.Add(new { column = columnName, referencesTable = target, referencesColumn = targetColumn, cardinality = "many-to-one", source = path });
+                    AddForeignKey(schema.Columns, columnName, target, targetColumn);
+                }
+            }
+        }
+    }
+
+    private static void ParseEntityFrameworkSchema(string path, string content, IDictionary<string, TableSchema> tables)
+    {
+        foreach (Match entity in Regex.Matches(content, @"(?:\[Table\(\""(?<table>[^\"" ]+)\""\)\]\s*)?public\s+(?:sealed\s+|abstract\s+)?class\s+(?<class>\w+)(?<body>.*?)(?=\n\s*public\s+(?:sealed\s+|abstract\s+)?class\s+|\z)", RegexOptions.Singleline))
+        {
+            var body = entity.Groups["body"].Value;
+            if (!body.Contains("{", StringComparison.Ordinal)) continue;
+            var tableName = entity.Groups["table"].Success ? entity.Groups["table"].Value : entity.Groups["class"].Value;
+            var schema = GetTable(tables, tableName, path);
+            var keyProperties = Regex.Matches(body, @"\[Key\]\s*(?:\[[^]]+\]\s*)*public\s+[\w?<>]+\s+(\w+)", RegexOptions.IgnoreCase).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (body.Contains("[Key]", StringComparison.OrdinalIgnoreCase) == false)
+            {
+                var conventional = Regex.Match(body, @"public\s+[\w?<>]+\s+(?:Id|" + Regex.Escape(tableName) + @"Id)\b", RegexOptions.IgnoreCase);
+                if (conventional.Success) keyProperties.Add(conventional.Groups[0].Value.Split(' ').Last());
+            }
+            foreach (Match property in Regex.Matches(body, @"(?:\[(?<attrs>[^]]+)\]\s*)*public\s+(?<type>[\w?<>.]+)\s+(?<name>\w+)\s*\{", RegexOptions.IgnoreCase))
+            {
+                var type = property.Groups["type"].Value; var name = property.Groups["name"].Value; var attrs = property.Groups["attrs"].Value;
+                if (type.Contains("ICollection<", StringComparison.OrdinalIgnoreCase) || type.EndsWith("[]", StringComparison.Ordinal)) continue;
+                var target = Regex.Match(type, @"^(?:virtual\s+)?([A-Z]\w+)(?:\?|<.*>)?$");
+                if (target.Success && target.Groups[1].Value != "String" && target.Groups[1].Value != "Guid")
+                {
+                    var fkName = name + "Id";
+                    if (!schema.Columns.Any(c => c is IDictionary<string, object> d && d.TryGetValue("name", out var n) && string.Equals(n?.ToString(), fkName, StringComparison.OrdinalIgnoreCase)))
+                        UpsertColumn(schema.Columns, new { name = fkName, type = "foreign key", key = "FK", nullable = true, defaultValue = (string?)null, sourcePath = path });
+                    schema.Relationships.Add(new { column = fkName, referencesTable = target.Groups[1].Value, referencesColumn = "Id", cardinality = "many-to-one", source = path });
+                    continue;
+                }
+                var isKey = keyProperties.Contains(name) || attrs.Contains("Key", StringComparison.OrdinalIgnoreCase);
+                var nullable = type.EndsWith("?", StringComparison.Ordinal) || type is "string" or "String";
+                UpsertColumn(schema.Columns, new { name, type = type.TrimEnd('?'), key = isKey ? "PK" : (string?)null, nullable, defaultValue = (string?)null, sourcePath = path });
+            }
+        }
+    }
+
+    private static TableSchema GetTable(IDictionary<string, TableSchema> tables, string name, string path)
+    {
+        if (!tables.TryGetValue(name, out var table)) tables[name] = table = new TableSchema(name, path);
+        return table;
+    }
+
+    private static IEnumerable<string> SplitSqlDefinitions(string body)
+    {
+        var start = 0; var depth = 0; var quote = '\0';
+        for (var index = 0; index < body.Length; index++)
+        {
+            var current = body[index];
+            if (quote != '\0')
+            {
+                if (current == quote && (index == 0 || body[index - 1] != '\\')) quote = '\0';
+                continue;
+            }
+            if (current is '\'' or '"' or '`') { quote = current; continue; }
+            if (current == '(') { depth++; continue; }
+            if (current == ')') { depth--; continue; }
+            if (current != ',' || depth != 0) continue;
+            var definition = body[start..index].Trim();
+            if (definition.Length > 0) yield return definition;
+            start = index + 1;
+        }
+        var finalDefinition = body[start..].Trim();
+        if (finalDefinition.Length > 0) yield return finalDefinition;
+    }
+
+    private static void UpsertColumn(List<object> columns, object column)
+    {
+        var name = column.GetType().GetProperty("name")?.GetValue(column)?.ToString();
+        if (name is null) return;
+        var index = columns.FindIndex(existing => string.Equals(existing.GetType().GetProperty("name")?.GetValue(existing)?.ToString(), name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) columns.Add(column); else columns[index] = column;
+    }
+
+    private static void AddForeignKey(List<object> columns, string name, string table, string targetColumn)
+    {
+        var index = columns.FindIndex(existing => string.Equals(existing.GetType().GetProperty("name")?.GetValue(existing)?.ToString(), name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        var current = columns[index];
+        var type = current.GetType().GetProperty("type")?.GetValue(current)?.ToString() ?? "unknown";
+        var nullable = current.GetType().GetProperty("nullable")?.GetValue(current) as bool? ?? true;
+        var defaultValue = current.GetType().GetProperty("defaultValue")?.GetValue(current)?.ToString();
+        var sourcePath = current.GetType().GetProperty("sourcePath")?.GetValue(current)?.ToString() ?? "";
+        columns[index] = new { name, type, key = $"FK → {table}.{targetColumn}", nullable, defaultValue, sourcePath };
+    }
+
+    private sealed class TableSchema(string name, string sourcePath)
+    {
+        public string Name { get; } = name;
+        public string SourcePath { get; } = sourcePath;
+        public List<object> Columns { get; } = [];
+        public List<object> Relationships { get; } = [];
     }
     private static async Task<string?> GetCommitAsync(string root)
     {

@@ -202,6 +202,39 @@ namespace CodeSage.Api.Migrations
                     b.ToTable("BillingSubscriptions");
                 });
 
+            modelBuilder.Entity("CodeSage.Api.Domain.ChatConversation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ThreadId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RepositoryId", "ThreadId")
+                        .IsUnique();
+
+                    b.HasIndex("RepositoryId", "UpdatedAt");
+
+                    b.ToTable("ChatConversations");
+                });
+
             modelBuilder.Entity("CodeSage.Api.Domain.ChatMessage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -398,6 +431,9 @@ namespace CodeSage.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AnalysisError")
+                        .HasColumnType("text");
+
                     b.Property<string>("ArchitectureJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -567,6 +603,17 @@ namespace CodeSage.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Owner");
+                });
+
+            modelBuilder.Entity("CodeSage.Api.Domain.ChatConversation", b =>
+                {
+                    b.HasOne("CodeSage.Api.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Repository");
                 });
 
             modelBuilder.Entity("CodeSage.Api.Domain.ChatMessage", b =>

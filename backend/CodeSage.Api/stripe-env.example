@@ -4,6 +4,18 @@ ConnectionStrings__Postgres=Host=localhost;Port=5434;Database=codesage;Username=
 # Use a unique random value (at least 32 characters) and keep it secret.
 Jwt__SigningKey=REPLACE_WITH_A_LONG_RANDOM_SECRET
 Frontend__Origin=http://localhost:3000
+# Optional model-backed repository chat. Set one provider and its key in .env.
+# The API reads these environment variable names:
+AI__Provider=OpenAI
+AI__OpenAIKey=replace_me
+AI__OpenAIModel=gpt-4o-mini
+# Anthropic alternative:
+# AI__Provider=Anthropic
+# AI__AnthropicKey=replace_me
+# AI__AnthropicModel=claude-3-5-sonnet-latest
+
+# Public and connected repository clones are shallow and stop after this many minutes (3–30).
+Repositories__CloneTimeoutMinutes=10
 # Optional social login. OAuth callback URLs are listed in README.md.
 Google__ClientId=replace_me.apps.googleusercontent.com
 Google__ClientSecret=replace_me

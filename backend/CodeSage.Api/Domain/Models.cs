@@ -89,6 +89,7 @@ public sealed class Repository
     public int FileCount { get; set; }
     public int Health { get; set; } = 50;
     public string Status { get; set; } = "Connected";
+    public string? AnalysisError { get; set; }
     public string Summary { get; set; } = "";
     public string ArchitectureJson { get; set; } = "{}";
     public string FolderTreeJson { get; set; } = "[]";
@@ -111,6 +112,17 @@ public sealed class ChatMessage
     public string Content { get; set; } = "";
     public string SourcesJson { get; set; } = "[]";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class ChatConversation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid RepositoryId { get; set; }
+    public Repository? Repository { get; set; }
+    public string ThreadId { get; set; } = "default";
+    public string Title { get; set; } = "New conversation";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public sealed class Artifact

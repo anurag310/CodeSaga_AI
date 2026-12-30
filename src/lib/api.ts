@@ -3,7 +3,7 @@ export type AuthSession = { accessToken: string; expiresAt: string; user: ApiUse
 export type RepositoryDto = {
   id: string; name: string; owner: string; sourceUrl: string; language: string; framework: string;
   sizeBytes: number; branches: number; branch: string; lastCommit: string; contributors: number;
-  health: number; status: string; fileCount: number; createdAt: string; updatedAt: string;
+  health: number; status: string; analysisError?: string | null; fileCount: number; createdAt: string; updatedAt: string;
 };
 
 const API_ROOT = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5200/api').replace(/\/$/, '');

@@ -8,6 +8,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AppUser> Users => Set<AppUser>();
     public DbSet<Repository> Repositories => Set<Repository>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<ChatConversation> ChatConversations => Set<ChatConversation>();
     public DbSet<Artifact> Artifacts => Set<Artifact>();
     public DbSet<EndpointRecord> Endpoints => Set<EndpointRecord>();
     public DbSet<TableRecord> Tables => Set<TableRecord>();
@@ -37,6 +38,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         model.Entity<BillingSubscription>().HasIndex(x => new { x.OwnerId, x.Status });
         model.Entity<Repository>().HasIndex(x => new { x.OwnerId, x.Name });
         model.Entity<ChatMessage>().HasIndex(x => new { x.RepositoryId, x.ThreadId, x.CreatedAt });
+        model.Entity<ChatConversation>().HasIndex(x => new { x.RepositoryId, x.UpdatedAt });
+        model.Entity<ChatConversation>().HasIndex(x => new { x.RepositoryId, x.ThreadId }).IsUnique();
+        model.Entity<ChatConversation>().HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);
         model.Entity<Artifact>().HasIndex(x => new { x.RepositoryId, x.Kind, x.CreatedAt });
         model.Entity<Activity>().HasIndex(x => new { x.OwnerId, x.CreatedAt });
         model.Entity<Repository>().HasMany(x => x.Messages).WithOne(x => x.Repository).HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);

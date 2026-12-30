@@ -1,17 +1,15 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Database, LockKeyhole, Network, Search } from 'lucide-react';
-import { api, ApiError, RepositoryDto } from '../lib/api';
+import { ChevronDown, ChevronRight, Database, KeyRound, LockKeyhole, Network, Search, Table2 } from 'lucide-react';
+import { api, ApiError } from '../lib/api';
+import { RepositorySelector } from './common/repository-selector';
+import '../app/database-explorer.css';
 
 type ApiEndpoint = { id: string; method: string; route: string; controller: string; description: string; parametersJson: string; responseJson: string };
 type DbTable = { id: string; name: string; columnsJson: string; relationshipsJson: string };
-function RepositorySelector({ value, onChange }: { value: string; onChange: (id: string) => void }) {
-  const [repositories, setRepositories] = useState<RepositoryDto[]>([]);
-  useEffect(() => { let active = true; api<RepositoryDto[]>('/repositories').then(rows => { if (active) setRepositories(rows); }).catch(() => { if (active) setRepositories([]); }); return () => { active = false; }; }, []);
-  return <select className="select-small" aria-label="Select repository" value={value} onChange={e => onChange(e.target.value)} disabled={!repositories.length}>
-    {!value && <option value="">Select repository</option>}{repositories.map(repo => <option key={repo.id} value={repo.id}>{repo.name}</option>)}
-  </select>;
-}
+type DbColumn = { name: string; type?: string; key?: string | null; nullable?: boolean; defaultValue?: string | null; sourcePath?: string };
+type DbRelationship = { column: string; referencesTable: string; referencesColumn: string; cardinality?: string; source?: string };
+type DbMetadata = { orm?: { name?: string; source?: string }; relationships: DbRelationship[] };
 export function ConnectedApiExplorer({ repositoryId }: { repositoryId: string }) {
   const [activeRepositoryId, setActiveRepositoryId] = useState(repositoryId);
   const [items, setItems] = useState<ApiEndpoint[]>([]);
@@ -31,13 +29,58 @@ export function ConnectedDatabaseExplorer({ repositoryId }: { repositoryId: stri
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [filter, setFilter] = useState('');
+  const [view, setView] = useState<'schema' | 'relationships'>('schema');
   useEffect(() => { setActiveRepositoryId(repositoryId); }, [repositoryId]);
   useEffect(() => { let alive = true; setTables([]); setSelected(''); setError(''); if (!activeRepositoryId) { setLoading(false); return () => { alive = false; }; } setLoading(true); api<DbTable[]>(`/repositories/${activeRepositoryId}/tables`).then(rows => { if (alive) { setTables(rows); setSelected(rows[0]?.name ?? ''); } }).catch(e => { if (alive) setError(e instanceof ApiError ? e.message : 'Could not load schema'); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, [activeRepositoryId, revision]);
   const table = tables.find(x => x.name === selected) ?? tables[0];
-  let columns: { name: string; type?: string; key?: string }[] = [];
-  try { columns = table ? JSON.parse(table.columnsJson) : []; } catch { columns = []; }
-  return <div className="db-layout"><section className="panel db-list"><div className="panel-heading"><div><h3>Tables <span className="heading-count">{tables.length}</span></h3><p>Discovered schema</p></div><RepositorySelector value={activeRepositoryId} onChange={setActiveRepositoryId}/></div>{tables.map(t=><button className={`db-table-row ${selected===t.name?'db-selected':''}`} key={t.id} onClick={()=>setSelected(t.name)}><div><Database size={15}/><b>{t.name}</b></div><span>{parseArray(t.columnsJson).length} cols</span><ChevronRight size={14}/></button>)}{loading?<div className="empty-state">Loading schema…</div>:!activeRepositoryId?<div className="empty-state"><Database size={19}/><span>Select a repository to explore its tables.</span></div>:!tables.length&&!error&&<div className="empty-state"><Database size={19}/><span>Run repository analysis to discover tables.</span></div>}</section><section className="panel db-detail">{error&&<div className="inline-error" role="alert">{error}</div>}{table?<><div className="db-detail-head"><div><div className="db-title"><Database size={19}/><h3>{table.name}</h3></div><p>Indexed from the selected repository</p></div><span className="status-pill status-ok"><i/>{columns.length} columns</span></div><div className="db-schema"><div className="schema-head"><b>COLUMN</b><b>TYPE</b><b>KEY</b><b>NULLABLE</b></div>{columns.map((c,i)=><div className="schema-row" key={`${table.id}-${c.name}`}><code>{c.name}</code><span>{c.type??'unknown'}</span><span className={c.key==='PK'?'pk-key':c.key?.startsWith('FK')?'fk-key':''}>{c.key??'—'}</span><span>{i===0?'No':'Yes'}</span></div>)}</div><div className="er-placeholder"><div className="er-icon"><Network size={19}/></div><b>Entity relationship diagram</b><span>{formatJson(table.relationshipsJson,'No relationships discovered')}</span><button className="button button-secondary" disabled={loading||!activeRepositoryId} onClick={()=>setRevision(x=>x+1)}>Refresh schema <ChevronDown size={13}/></button></div></>:<div className="empty-state"><Database size={22}/><b>{loading?'Loading schema…':'No schema indexed'}</b><span>{activeRepositoryId?'Analyze a repository containing migrations or SQL definitions.':'Select a repository to begin.'}</span></div>}</section></div>;
+  const parsedTables = useMemo(() => tables.map(item => ({ ...item, columns: parseColumns(item.columnsJson), metadata: parseMetadata(item.relationshipsJson) })), [tables]);
+  const selectedTable = parsedTables.find(item => item.name === table?.name);
+  const columns = selectedTable?.columns ?? [];
+  const relationships = parsedTables.flatMap(item => item.metadata.relationships.map(relation => ({ ...relation, sourceTable: item.name })));
+  const visibleTables = parsedTables.filter(item => item.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const totalColumns = parsedTables.reduce((count, item) => count + item.columns.length, 0);
+  const orm = parsedTables.map(item => item.metadata.orm).find(item => item?.name)?.name ?? 'Not detected';
+  const related = relationships.filter(item => item.sourceTable === table?.name || item.referencesTable === table?.name);
+
+  return <div className="db-explorer">
+    <section className="db-overview-grid" aria-label="Indexed schema overview">
+      <DatabaseMetric label="Tables" value={String(tables.length)} detail="Found in repository source" icon={<Table2 size={15}/>} />
+      <DatabaseMetric label="Columns" value={String(totalColumns)} detail="Read from schema definitions" icon={<Database size={15}/>} />
+      <DatabaseMetric label="Relationships" value={String(relationships.length)} detail="Foreign key references" icon={<Network size={15}/>} />
+      <DatabaseMetric label="ORM" value={orm} detail={orm === 'Not detected' ? 'No supported ORM found' : 'Detected from project files'} icon={<KeyRound size={15}/>} />
+    </section>
+    <div className="db-layout">
+      <section className="panel db-list">
+        <div className="panel-heading"><div><h3>Tables <span className="heading-count">{tables.length}</span></h3><p>Indexed from repository files</p></div><RepositorySelector value={activeRepositoryId} onChange={setActiveRepositoryId}/></div>
+        <label className="db-table-search"><Search size={14}/><input aria-label="Search database tables" placeholder="Search tables..." value={filter} onChange={event => setFilter(event.target.value)} disabled={!activeRepositoryId || loading}/></label>
+        <div className="db-table-list">{visibleTables.map(item=><button className={`db-table-row ${selected===item.name?'db-selected':''}`} key={item.id} onClick={()=>setSelected(item.name)}><div><Database size={15}/><b>{item.name}</b></div><span>{item.columns.length} cols</span><ChevronRight size={14}/></button>)}</div>
+        {loading?<div className="empty-state">Loading schema…</div>:!activeRepositoryId?<div className="empty-state"><Database size={19}/><span>Select a repository to explore its tables.</span></div>:!tables.length&&!error&&<div className="empty-state"><Database size={19}/><span>Analyze a repository with SQL or model definitions to discover tables.</span></div>}
+        {!!tables.length&&visibleTables.length===0&&<div className="empty-state">No tables match “{filter}”.</div>}
+      </section>
+      <section className="panel db-detail">
+        {error&&<div className="inline-error" role="alert">{error}</div>}
+        {selectedTable?<>
+          <div className="db-detail-head"><div><div className="db-title"><Database size={19}/><h3>{selectedTable.name}</h3></div><p>Source indexed schema · {selectedTable.columns[0]?.sourcePath ?? 'Run analysis to refresh metadata'}</p></div><span className="status-pill status-ok"><i/>{columns.length} columns</span></div>
+          <div className="db-detail-toolbar"><div className="db-view-switch" role="tablist" aria-label="Database detail view"><button role="tab" aria-selected={view==='schema'} className={view==='schema'?'active':''} onClick={()=>setView('schema')}>Columns</button><button role="tab" aria-selected={view==='relationships'} className={view==='relationships'?'active':''} onClick={()=>setView('relationships')}>Relationships <span>{related.length}</span></button></div><button className="button button-secondary" disabled={loading||!activeRepositoryId} onClick={()=>setRevision(x=>x+1)}>Refresh index <ChevronDown size={13}/></button></div>
+          {view==='schema'?<div className="db-schema"><div className="schema-head"><b>COLUMN</b><b>TYPE</b><b>KEY</b><b>NULLABLE</b></div>{columns.length?columns.map(column=><div className="schema-row" key={`${selectedTable.id}-${column.name}`}><code>{column.name}</code><span>{column.type??'unknown'}</span><span className={column.key==='PK'?'pk-key':column.key?.startsWith('FK')?'fk-key':''}>{column.key==='PK'?<><KeyRound size={11}/> PK</>:column.key?.startsWith('FK')?column.key:'—'}</span><span>{column.nullable===undefined?'Unknown':column.nullable?'Yes':'No'}</span><span className="db-default">{column.defaultValue?`DEFAULT ${column.defaultValue}`:''}</span></div>):<div className="db-no-columns"><b>No column metadata indexed yet</b><span>Run Analyze again to extract SQL or model definitions from this repository.</span></div>}</div>:<RelationshipMap tableName={selectedTable.name} relationships={related} tables={tables} onSelect={setSelected}/>}
+          <div className="db-source-note"><LockKeyhole size={13}/><span>Schema information is extracted from repository source files. Database credentials and live records are not accessed.</span></div>
+        </>:<div className="empty-state"><Database size={22}/><b>{loading?'Loading schema…':'No schema indexed'}</b><span>{activeRepositoryId?'Analyze a repository containing migrations or model definitions.':'Select a repository to begin.'}</span></div>}
+      </section>
+    </div>
+  </div>;
+}
+
+function DatabaseMetric({label,value,detail,icon}:{label:string;value:string;detail:string;icon:React.ReactNode}) { return <div className="panel db-metric"><div className="db-metric-icon">{icon}</div><span>{label}</span><b title={value}>{value}</b><small>{detail}</small></div>; }
+
+function RelationshipMap({tableName,relationships,tables,onSelect}:{tableName:string;relationships:(DbRelationship&{sourceTable:string})[];tables:DbTable[];onSelect:(name:string)=>void}) {
+  const actualRelations = relationships.filter(item=>item.referencesTable && tables.some(table=>table.name===item.referencesTable));
+  return <div className="db-relationship-map"><div className="db-map-title"><div><Network size={16}/><b>Relationship map</b></div><span>From indexed foreign keys</span></div>
+    {actualRelations.length?actualRelations.map((relation,index)=>{const outgoing=relation.sourceTable===tableName;const linkedTable=outgoing?relation.referencesTable:relation.sourceTable;return <div className="db-relation-card" key={`${relation.sourceTable}-${relation.column}-${index}`}><button className="db-relation-table" onClick={()=>onSelect(relation.sourceTable)}><Database size={14}/>{relation.sourceTable}</button><div className="db-relation-edge"><span>{outgoing?`${relation.column} → ${relation.referencesColumn}`:`${relation.referencesColumn} ← ${relation.column}`}</span><i/></div><button className="db-relation-table" onClick={()=>onSelect(linkedTable)}><Database size={14}/>{linkedTable}</button><small>{relation.cardinality??'many-to-one'}</small></div>}) : <div className="db-no-columns"><b>No foreign key relationships indexed</b><span>Relationships appear when source SQL contains REFERENCES constraints or model navigation properties.</span></div>}
+  </div>;
 }
 
 function parseArray(value: string) { try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; } }
+function parseColumns(value: string): DbColumn[] { return parseArray(value).filter((item): item is DbColumn => item && typeof item === 'object' && typeof item.name === 'string'); }
+function parseMetadata(value: string): DbMetadata { try { const parsed = JSON.parse(value); const rows = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.relationships) ? parsed.relationships : []; return { orm: Array.isArray(parsed) ? undefined : parsed?.orm, relationships: rows.filter((item: unknown): item is DbRelationship => !!item && typeof item === 'object' && typeof (item as DbRelationship).referencesTable === 'string') }; } catch { return { relationships: [] }; } }
 function formatJson(value: string, empty: string) { try { const parsed = JSON.parse(value); if (!parsed || (Array.isArray(parsed) && !parsed.length) || (typeof parsed === 'object' && !Array.isArray(parsed) && !Object.keys(parsed).length)) return empty; return JSON.stringify(parsed, null, 2); } catch { return value || empty; } }
