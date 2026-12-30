@@ -36,3 +36,4 @@
   .app-footer{font-size:9px}
   .repo-table td{font-size:11px}
 }
+.child-node{width:100%;min-width:0;overflow:hidden}.child-node>span:nth-child(2){min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.child-node small{flex:none}
